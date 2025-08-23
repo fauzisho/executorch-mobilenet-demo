@@ -2,9 +2,22 @@
 
 A demonstration Android app that runs MobileNetV2 inference using Facebook's ExecuTorch runtime with XNNPACK acceleration.
 
-## 📱 App Screenshot
+## 📱 App Demo
 
-<img src="screen_test.jpeg" alt="App Test Screenshot" width="25%">
+<div align="center">
+  <table>
+    <tr>
+      <td align="center">
+        <b>📱 Screenshot</b><br/>
+        <img src="screen_test.jpeg" alt="App Test Screenshot" width="300">
+      </td>
+      <td align="center">
+        <b>🎥 Demo Video</b><br/>
+        <img src="demo.gif" alt="App Demo Video" width="300">
+      </td>
+    </tr>
+  </table>
+</div>
 
 The app successfully loads and tests the MobileNetV2 model with:
 - ✅ Model loading from assets

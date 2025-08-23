@@ -43,6 +43,7 @@ dependencies {
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.0")
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.ui)
@@ -59,4 +60,8 @@ dependencies {
     implementation(libs.pytorch.executorch.android)
     implementation("com.facebook.soloader:soloader:0.10.5")
     implementation("com.facebook.fbjni:fbjni:0.5.1")
+    
+    // Camera and Image Processing
+    implementation("androidx.activity:activity-compose:1.9.1")
+    implementation("io.coil-kt:coil-compose:2.7.0")
 }
