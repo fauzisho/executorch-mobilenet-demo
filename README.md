@@ -4,7 +4,7 @@ A demonstration Android app that runs MobileNetV2 inference using Facebook's Exe
 
 ## 📱 App Screenshot
 
-![App Test Screenshot](screen_test.jpeg)
+<img src="screen_test.jpeg" alt="App Test Screenshot" width="25%">
 
 The app successfully loads and tests the MobileNetV2 model with:
 - ✅ Model loading from assets
