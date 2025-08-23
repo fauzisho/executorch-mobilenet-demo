@@ -48,20 +48,6 @@ This script exports a MobileNetV2 model from PyTorch to ExecuTorch format with X
   - Statistical analysis (min/max/mean values)
 - **User-friendly UI**: Material Design 3 interface with status indicators
 
-## 🛠️ Project Structure
-
-```
-app/
-├── src/main/
-│   ├── assets/
-│   │   └── mv2_xnnpack.pte          # ExecuTorch model file
-│   ├── java/com/uzi/executorch/
-│   │   └── MainActivity.kt          # Main app logic
-│   └── res/                         # Android resources
-├── build.gradle.kts                 # App dependencies
-└── README.md                        # This file
-```
-
 ## 🧪 Testing Results
 
 The app demonstrates successful ExecuTorch integration:
