@@ -19,7 +19,8 @@ data class ClassificationResult(
     val inputType: String,
     val outputShape: LongArray,
     val isShapeCorrect: Boolean,
-    val statistics: ClassificationStatistics
+    val statistics: ClassificationStatistics,
+    val modelName: String = "Unknown Model"
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true

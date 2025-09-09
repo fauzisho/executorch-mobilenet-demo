@@ -17,6 +17,7 @@ sealed class InferenceState {
     object Idle : InferenceState()
     object Processing : InferenceState()
     data class Success(val result: ClassificationResult) : InferenceState()
+    data class DualSuccess(val result: DualClassificationResult) : InferenceState()
     data class Error(val message: String) : InferenceState()
 }
 
