@@ -46,6 +46,7 @@ import com.uzi.executorch.data.model.InferenceState
 import com.uzi.executorch.data.model.ModelLoadState
 import com.uzi.executorch.presentation.viewmodel.MainViewModel
 import com.uzi.executorch.presentation.viewmodel.MainViewModelFactory
+import com.uzi.executorch.presentation.viewmodel.BenchmarkState
 import com.uzi.executorch.ui.theme.ExecutorchTheme
 
 class MainActivity : ComponentActivity() {
@@ -83,8 +84,10 @@ fun MobileNetTestScreen(
     // Collect states
     val modelLoadState by viewModel.modelLoadState.collectAsState()
     val inferenceState by viewModel.inferenceState.collectAsState()
+    val benchmarkState by viewModel.benchmarkState.collectAsState()
     val uiState by viewModel.uiState.collectAsState()
     val selectedImageBitmap by viewModel.selectedImageBitmap.collectAsState()
+    val modelStatus by viewModel.modelStatus.collectAsState()
     
     // Image picker launcher
     val imagePickerLauncher = rememberLauncherForActivityResult(
@@ -110,35 +113,41 @@ fun MobileNetTestScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text(
-            text = "🤖 MobileNetV2 ExecuTorch Demo",
+            text = "🤖 MobileNetV2 ExecuTorch Benchmark",
             style = MaterialTheme.typography.headlineMedium,
             color = MaterialTheme.colorScheme.primary,
             fontWeight = FontWeight.Bold
         )
         
         Text(
-            text = "Test your MobileNetV2 model with random data or real images",
+            text = "Compare Original FP32 vs Quantized INT8 models",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface
         )
         
-        // Model Loading Section with Minimize/Expand functionality
+        // Model Loading Section
         ModelLoadingSection(
             modelLoadState = modelLoadState,
+            modelStatus = modelStatus,
             isMinimized = uiState.isModelSectionMinimized,
             isProcessing = viewModel.isProcessing(),
-            onLoadModel = { viewModel.loadModel() },
-            onToggleMinimized = { viewModel.toggleModelSectionMinimized() }
+            onLoadModels = { viewModel.loadModels() },
+            onToggleMinimized = { viewModel.toggleModelSectionMinimized() },
+            getStatusText = { viewModel.getModelLoadStatusText() },
+            getMinimizedStatus = { viewModel.getModelLoadStatusForMinimized() }
         )
         
         // Testing Section
-        if (viewModel.isModelLoaded()) {
+        if (viewModel.isAnyModelLoaded()) {
             TestingSection(
                 selectedImageBitmap = selectedImageBitmap,
+                areBothModelsLoaded = viewModel.areBothModelsLoaded(),
                 isProcessing = viewModel.isProcessing(),
                 onRandomTest = { viewModel.runRandomInference() },
                 onPickImage = { imagePickerLauncher.launch("image/*") },
-                onClassifyImage = { bitmap -> viewModel.runImageInference(bitmap) }
+                onClassifyImage = { bitmap -> viewModel.runDualImageClassification(bitmap) },
+                onBenchmarkRandom = { viewModel.runBenchmarkComparison(false) },
+                onBenchmarkImage = { viewModel.runBenchmarkComparison(true) }
             )
         }
         
@@ -151,18 +160,26 @@ fun MobileNetTestScreen(
             )
         }
         
-        // Results section
-        ResultsSection(inferenceState = inferenceState)
+        // Dual Model Results (when both models are used)
+        DualModelResultsSection(benchmarkState = benchmarkState)
+        
+        // Single Model Results (fallback when only one model available)
+        if (benchmarkState !is BenchmarkState.Success) {
+            SingleModelResultsSection(inferenceState = inferenceState)
+        }
     }
 }
 
 @Composable
 fun ModelLoadingSection(
     modelLoadState: ModelLoadState,
+    modelStatus: Pair<Boolean, Boolean>,
     isMinimized: Boolean,
     isProcessing: Boolean,
-    onLoadModel: () -> Unit,
-    onToggleMinimized: () -> Unit
+    onLoadModels: () -> Unit,
+    onToggleMinimized: () -> Unit,
+    getStatusText: () -> String,
+    getMinimizedStatus: () -> Pair<String, String>
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -206,14 +223,14 @@ fun ModelLoadingSection(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Button(
-                        onClick = onLoadModel,
+                        onClick = onLoadModels,
                         enabled = !isProcessing && modelLoadState !is ModelLoadState.Loaded
                     ) {
                         Text(
                             when (modelLoadState) {
                                 is ModelLoadState.Loading -> "Loading..."
-                                is ModelLoadState.Loaded -> "Model Loaded"
-                                else -> "Load Model"
+                                is ModelLoadState.Loaded -> "Models Loaded"
+                                else -> "Load Both Models"
                             }
                         )
                     }
@@ -221,15 +238,26 @@ fun ModelLoadingSection(
                     Spacer(modifier = Modifier.height(8.dp))
                     
                     Text(
-                        text = getModelLoadStatusText(modelLoadState),
+                        text = getStatusText(),
                         style = MaterialTheme.typography.bodyMedium,
                         color = getModelLoadStatusColor(modelLoadState)
                     )
+                    
+                    // Show individual model status
+                    if (modelLoadState is ModelLoadState.Loaded) {
+                        val (original, quantized) = modelStatus
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Original: ${if (original) "✅" else "❌"} | Quantized: ${if (quantized) "✅" else "❌"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                        )
+                    }
                 }
             } else {
                 // Minimized state - show just the status
                 Spacer(modifier = Modifier.height(4.dp))
-                val (emoji, status) = getModelLoadStatusForMinimized(modelLoadState)
+                val (emoji, status) = getMinimizedStatus()
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -252,10 +280,13 @@ fun ModelLoadingSection(
 @Composable
 fun TestingSection(
     selectedImageBitmap: Bitmap?,
+    areBothModelsLoaded: Boolean,
     isProcessing: Boolean,
     onRandomTest: () -> Unit,
     onPickImage: () -> Unit,
-    onClassifyImage: (Bitmap) -> Unit
+    onClassifyImage: (Bitmap) -> Unit,
+    onBenchmarkRandom: () -> Unit,
+    onBenchmarkImage: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -268,14 +299,22 @@ fun TestingSection(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = "🧪 Model Testing",
+                text = "🧪 Model Testing & Benchmarking",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
             
             Spacer(modifier = Modifier.height(12.dp))
             
-            // Test buttons row
+            // Single model test buttons
+            Text(
+                text = "Single Model Tests:",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium
+            )
+            
+            Spacer(modifier = Modifier.height(8.dp))
+            
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -310,11 +349,54 @@ fun TestingSection(
                 
                 Spacer(modifier = Modifier.height(8.dp))
                 
-                Button(
-                    onClick = { onClassifyImage(bitmap) },
-                    enabled = !isProcessing
+//                Button(
+//                    onClick = { onClassifyImage(bitmap) },
+//                    enabled = !isProcessing
+//                ) {
+//                    Text("🧠 Classify Image")
+//                }
+//
+//                if (areBothModelsLoaded) {
+//                    Spacer(modifier = Modifier.height(4.dp))
+//                    Text(
+//                        text = "Will show results from both models",
+//                        style = MaterialTheme.typography.bodySmall,
+//                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+//                    )
+//                }
+            }
+            
+            // Benchmark buttons (only if both models loaded)
+            if (areBothModelsLoaded) {
+                Spacer(modifier = Modifier.height(16.dp))
+                
+                Text(
+                    text = "⚡ Benchmark Comparison:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                
+                Spacer(modifier = Modifier.height(8.dp))
+                
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("🧠 Classify Image")
+                    Button(
+                        onClick = onBenchmarkRandom,
+                        enabled = !isProcessing,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("⚡ Benchmark Random")
+                    }
+                    
+                    Button(
+                        onClick = onBenchmarkImage,
+                        enabled = !isProcessing && selectedImageBitmap != null,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("⚡ Benchmark Image")
+                    }
                 }
             }
         }
@@ -322,7 +404,156 @@ fun TestingSection(
 }
 
 @Composable
-fun ResultsSection(inferenceState: InferenceState) {
+fun DualModelResultsSection(benchmarkState: BenchmarkState) {
+    when (benchmarkState) {
+        is BenchmarkState.Success -> {
+            val result = benchmarkState.result
+            val originalResult = result.getOriginalResult()
+            val quantizedResult = result.getQuantizedResult()
+            
+            // Show individual result cards for each model
+            if (originalResult != null) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = Color(0xFF4CAF50).copy(alpha = 0.1f)
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp)
+                    ) {
+                        Text(
+                            text = "📊 Original Model (FP32)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF4CAF50)
+                        )
+                        
+                        Spacer(modifier = Modifier.height(8.dp))
+                        
+                        Text(
+                            text = formatClassificationResult(originalResult),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = Color(0xFF4CAF50)
+                        )
+                    }
+                }
+                
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+            
+            if (quantizedResult != null) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = Color(0xFF2196F3).copy(alpha = 0.1f)
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp)
+                    ) {
+                        Text(
+                            text = "📊 Quantized Model (INT8)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF2196F3)
+                        )
+                        
+                        Spacer(modifier = Modifier.height(8.dp))
+                        
+                        Text(
+                            text = formatClassificationResult(quantizedResult),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = Color(0xFF2196F3)
+                        )
+                    }
+                }
+                
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+            
+            // Show performance comparison summary at the bottom
+            if (originalResult != null && quantizedResult != null) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = Color(0xFFFF9800).copy(alpha = 0.1f)
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp)
+                    ) {
+                        Text(
+                            text = "⚡ Performance Summary",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFFF9800)
+                        )
+                        
+                        Spacer(modifier = Modifier.height(8.dp))
+                        
+                        val origTime = originalResult.inferenceTimeMs
+                        val quantTime = quantizedResult.inferenceTimeMs
+                        val speedup = if (quantTime > 0) origTime.toDouble() / quantTime.toDouble() else 1.0
+                        val origPred = originalResult.predictions.firstOrNull()
+                        val quantPred = quantizedResult.predictions.firstOrNull()
+                        val match = origPred?.classIndex == quantPred?.classIndex
+                        
+                        Text(
+                            text = buildString {
+                                append("🚀 Performance:\n")
+                                append("Original: ${origTime}ms\n")
+                                append("Quantized: ${quantTime}ms\n")
+                                append("Speedup: ${"%.2f".format(speedup)}x\n\n")
+                                append("🎯 Predictions:\n")
+                                append("Original: ${origPred?.className} (${"%.1f".format(origPred?.confidencePercentage ?: 0f)}%)\n")
+                                append("Quantized: ${quantPred?.className} (${"%.1f".format(quantPred?.confidencePercentage ?: 0f)}%)\n")
+                                append("Match: ${if (match) "✅ Yes" else "❌ No"}")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = Color(0xFFFF9800)
+                        )
+                    }
+                }
+            }
+        }
+        
+        is BenchmarkState.Error -> {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = Color(0xFFF44336).copy(alpha = 0.1f)
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp)
+                ) {
+                    Text(
+                        text = "❌ Dual Classification Error",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    
+                    Spacer(modifier = Modifier.height(8.dp))
+                    
+                    Text(
+                        text = benchmarkState.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFF44336)
+                    )
+                }
+            }
+        }
+        
+        else -> { /* Idle or Processing - no results to show */ }
+    }
+}
+
+@Composable
+fun SingleModelResultsSection(inferenceState: InferenceState) {
     when (inferenceState) {
         is InferenceState.Success -> {
             val result = inferenceState.result
@@ -337,7 +568,7 @@ fun ResultsSection(inferenceState: InferenceState) {
                     modifier = Modifier.padding(16.dp)
                 ) {
                     Text(
-                        text = "📊 Results",
+                        text = "📊 Single Model Result",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -386,29 +617,11 @@ fun ResultsSection(inferenceState: InferenceState) {
 }
 
 // Helper functions
-private fun getModelLoadStatusText(state: ModelLoadState): String {
-    return when (state) {
-        is ModelLoadState.NotLoaded -> "Model not loaded yet"
-        is ModelLoadState.Loading -> "Loading model..."
-        is ModelLoadState.Loaded -> "✅ Model loaded successfully!"
-        is ModelLoadState.Error -> "❌ ${state.message}"
-    }
-}
-
 private fun getModelLoadStatusColor(state: ModelLoadState): Color {
     return when (state) {
         is ModelLoadState.Loaded -> Color(0xFF4CAF50)
         is ModelLoadState.Error -> Color(0xFFF44336)
         else -> Color.Gray
-    }
-}
-
-private fun getModelLoadStatusForMinimized(state: ModelLoadState): Pair<String, String> {
-    return when (state) {
-        is ModelLoadState.NotLoaded -> "⏳" to "Not Loaded"
-        is ModelLoadState.Loading -> "⏳" to "Loading..."
-        is ModelLoadState.Loaded -> "✅" to "Model Loaded"
-        is ModelLoadState.Error -> "❌" to "Load Failed"
     }
 }
 

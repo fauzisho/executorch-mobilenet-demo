@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
- * ViewModel for the main screen
+ * Enhanced ViewModel for the main screen with dual model benchmarking support
  */
 class MainViewModel(
     private val modelRepository: ModelRepository
@@ -27,6 +27,10 @@ class MainViewModel(
     private val _inferenceState = MutableStateFlow<InferenceState>(InferenceState.Idle)
     val inferenceState: StateFlow<InferenceState> = _inferenceState.asStateFlow()
     
+    // Benchmark comparison state
+    private val _benchmarkState = MutableStateFlow<BenchmarkState>(BenchmarkState.Idle)
+    val benchmarkState: StateFlow<BenchmarkState> = _benchmarkState.asStateFlow()
+    
     // UI state
     private val _uiState = MutableStateFlow(UiState())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
@@ -35,18 +39,54 @@ class MainViewModel(
     private val _selectedImageBitmap = MutableStateFlow<Bitmap?>(null)
     val selectedImageBitmap: StateFlow<Bitmap?> = _selectedImageBitmap.asStateFlow()
     
+    // Model status
+    private val _modelStatus = MutableStateFlow(Pair(false, false)) // (original, quantized)
+    val modelStatus: StateFlow<Pair<Boolean, Boolean>> = _modelStatus.asStateFlow()
+    
     /**
-     * Load the ExecuTorch model
+     * Load both ExecuTorch models
      */
-    fun loadModel() {
+    fun loadModels() {
         viewModelScope.launch {
             _modelLoadState.value = ModelLoadState.Loading
             
-            val result = modelRepository.loadModel()
-            _modelLoadState.value = if (result.isSuccess) {
-                ModelLoadState.Loaded
+            val result = modelRepository.loadModels()
+            if (result.isSuccess) {
+                val (originalLoaded, quantizedLoaded) = result.getOrThrow()
+                _modelStatus.value = Pair(originalLoaded, quantizedLoaded)
+                
+                if (originalLoaded || quantizedLoaded) {
+                    _modelLoadState.value = ModelLoadState.Loaded
+                } else {
+                    _modelLoadState.value = ModelLoadState.Error("Failed to load any models")
+                }
             } else {
-                ModelLoadState.Error(result.exceptionOrNull()?.message ?: "Unknown error")
+                _modelLoadState.value = ModelLoadState.Error(
+                    result.exceptionOrNull()?.message ?: "Unknown error"
+                )
+            }
+        }
+    }
+    
+    /**
+     * Run benchmark comparison between both models
+     */
+    fun runBenchmarkComparison(useImage: Boolean = false) {
+        if (!isAnyModelLoaded()) {
+            _benchmarkState.value = BenchmarkState.Error("No models loaded. Please load models first.")
+            return
+        }
+        
+        viewModelScope.launch {
+            _benchmarkState.value = BenchmarkState.Processing
+            
+            val bitmap = if (useImage) _selectedImageBitmap.value else null
+            val result = modelRepository.runBenchmarkComparison(bitmap)
+            
+            _benchmarkState.value = if (result.isSuccess) {
+                BenchmarkState.Success(result.getOrThrow())
+            } else {
+                BenchmarkState.Error(result.exceptionOrNull()?.message ?: "Unknown error")
             }
         }
     }
@@ -56,7 +96,7 @@ class MainViewModel(
      */
     fun runRandomInference() {
         if (!modelRepository.isModelLoaded()) {
-            _inferenceState.value = InferenceState.Error("Model not loaded yet. Please load model first.")
+            _inferenceState.value = InferenceState.Error("Model not loaded yet. Please load models first.")
             return
         }
         
@@ -73,22 +113,35 @@ class MainViewModel(
     }
     
     /**
-     * Run inference with image data
+     * Run dual model classification and show separate results for each model
      */
-    fun runImageInference(bitmap: Bitmap) {
+    fun runDualImageClassification(bitmap: Bitmap) {
         if (!modelRepository.isModelLoaded()) {
-            _inferenceState.value = InferenceState.Error("Model not loaded yet. Please load model first.")
+            _inferenceState.value = InferenceState.Error("Model not loaded yet. Please load models first.")
             return
         }
-        
+
         viewModelScope.launch {
             _inferenceState.value = InferenceState.Processing
-            
-            val result = modelRepository.runImageInference(bitmap)
-            _inferenceState.value = if (result.isSuccess) {
-                InferenceState.Success(result.getOrThrow())
+
+            // If both models are available, run on both and show individual results
+            if (areBothModelsLoaded()) {
+                val benchmarkResult = modelRepository.runBenchmarkComparison(bitmap)
+                if (benchmarkResult.isSuccess) {
+                    _benchmarkState.value = BenchmarkState.Success(benchmarkResult.getOrThrow())
+                } else {
+                    _benchmarkState.value = BenchmarkState.Error(
+                        benchmarkResult.exceptionOrNull()?.message ?: "Benchmark failed"
+                    )
+                }
             } else {
-                InferenceState.Error(result.exceptionOrNull()?.message ?: "Unknown error")
+                // Single model fallback
+                val result = modelRepository.runImageInference(bitmap)
+                _inferenceState.value = if (result.isSuccess) {
+                    InferenceState.Success(result.getOrThrow())
+                } else {
+                    InferenceState.Error(result.exceptionOrNull()?.message ?: "Unknown error")
+                }
             }
         }
     }
@@ -117,13 +170,28 @@ class MainViewModel(
     }
     
     /**
+     * Clear benchmark result
+     */
+    fun clearBenchmarkResult() {
+        _benchmarkState.value = BenchmarkState.Idle
+    }
+    
+    /**
      * Get model load status text
      */
     fun getModelLoadStatusText(): String {
         return when (val state = _modelLoadState.value) {
-            is ModelLoadState.NotLoaded -> "Model not loaded yet"
-            is ModelLoadState.Loading -> "Loading model..."
-            is ModelLoadState.Loaded -> "✅ Model loaded successfully!"
+            is ModelLoadState.NotLoaded -> "Models not loaded yet"
+            is ModelLoadState.Loading -> "Loading models..."
+            is ModelLoadState.Loaded -> {
+                val (original, quantized) = _modelStatus.value
+                when {
+                    original && quantized -> "✅ Both models loaded successfully!"
+                    original -> "✅ Original model loaded"
+                    quantized -> "✅ Quantized model loaded"
+                    else -> "❌ No models available"
+                }
+            }
             is ModelLoadState.Error -> "❌ ${state.message}"
         }
     }
@@ -135,25 +203,70 @@ class MainViewModel(
         return when (val state = _modelLoadState.value) {
             is ModelLoadState.NotLoaded -> "⏳" to "Not Loaded"
             is ModelLoadState.Loading -> "⏳" to "Loading..."
-            is ModelLoadState.Loaded -> "✅" to "Model Loaded"
+            is ModelLoadState.Loaded -> {
+                val (original, quantized) = _modelStatus.value
+                when {
+                    original && quantized -> "✅" to "Both Loaded"
+                    original -> "🟡" to "Original Only"
+                    quantized -> "🟡" to "Quantized Only"
+                    else -> "❌" to "None Loaded"
+                }
+            }
             is ModelLoadState.Error -> "❌" to "Load Failed"
         }
     }
     
     /**
-     * Check if model is loaded
+     * Check if any model is loaded
      */
-    fun isModelLoaded(): Boolean {
+    fun isAnyModelLoaded(): Boolean {
         return _modelLoadState.value is ModelLoadState.Loaded
     }
+    
+    /**
+     * Check if both models are loaded
+     */
+    fun areBothModelsLoaded(): Boolean {
+        val (original, quantized) = _modelStatus.value
+        return _modelLoadState.value is ModelLoadState.Loaded && original && quantized
+    }
+    
+    /**
+     * Check if model is loaded (for backwards compatibility)
+     */
+    fun isModelLoaded(): Boolean = isAnyModelLoaded()
     
     /**
      * Check if processing
      */
     fun isProcessing(): Boolean {
         return _modelLoadState.value is ModelLoadState.Loading || 
-               _inferenceState.value is InferenceState.Processing
+               _inferenceState.value is InferenceState.Processing ||
+               _benchmarkState.value is BenchmarkState.Processing
     }
+    
+    /**
+     * Get available models description
+     */
+    fun getAvailableModelsDescription(): String {
+        val (original, quantized) = _modelStatus.value
+        return when {
+            original && quantized -> "Original FP32 & Quantized INT8"
+            original -> "Original FP32 only"
+            quantized -> "Quantized INT8 only"
+            else -> "No models loaded"
+        }
+    }
+}
+
+/**
+ * Sealed class for benchmark comparison state
+ */
+sealed class BenchmarkState {
+    object Idle : BenchmarkState()
+    object Processing : BenchmarkState()
+    data class Success(val result: BenchmarkComparisonResult) : BenchmarkState()
+    data class Error(val message: String) : BenchmarkState()
 }
 
 /**
