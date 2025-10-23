@@ -127,3 +127,15 @@ data class BenchmarkComparisonResult(
     val performanceImprovement: Double?
         get() = speedupRatio?.let { (it - 1.0) * 100.0 }
 }
+
+/**
+ * Data class for individual benchmark results
+ */
+data class BenchmarkResult(
+    val modelName: String,
+    val modelConfig: com.uzi.executorch.presentation.viewmodel.ModelConfig,
+    val inferenceTimeMs: Long,
+    val classificationResult: ClassificationResult,
+    val memoryUsedMb: Double = 0.0,
+    val energyEfficiencyScore: Double = 0.0 // Lower is better (ms * MB)
+)

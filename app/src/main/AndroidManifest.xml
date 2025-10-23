@@ -22,6 +22,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".BenchmarkActivity"
+            android:exported="false"
+            android:label="Quantization Benchmark"
+            android:theme="@style/Theme.Executorch" />
     </application>
 
 </manifest>
