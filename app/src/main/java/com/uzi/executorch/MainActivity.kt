@@ -140,6 +140,20 @@ fun MobileNetTestScreen(
             Text("⚡ Open Quantization Benchmark")
         }
         
+        // Navigation button to Lemon Demo
+        Button(
+            onClick = {
+                val intent = android.content.Intent(context, LemonDemoActivity::class.java)
+                context.startActivity(intent)
+            },
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFFCDDC39)
+            )
+        ) {
+            Text("🍋 Lemon Evaluation Demo")
+        }
+        
         // Model Loading Section
         ModelLoadingSection(
             modelLoadState = modelLoadState,

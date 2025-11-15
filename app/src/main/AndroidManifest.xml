@@ -27,6 +27,11 @@
             android:exported="false"
             android:label="Quantization Benchmark"
             android:theme="@style/Theme.Executorch" />
+        <activity
+            android:name=".LemonDemoActivity"
+            android:exported="false"
+            android:label="🍋 Lemon Evaluation"
+            android:theme="@style/Theme.Executorch" />
     </application>
 
 </manifest>

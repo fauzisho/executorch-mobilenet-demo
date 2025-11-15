@@ -21,3 +21,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "Executorch"
 include(":app")
+include(":lemon")

@@ -61,6 +61,9 @@ dependencies {
     implementation("com.facebook.soloader:soloader:0.10.5")
     implementation("com.facebook.fbjni:fbjni:0.5.1")
     
+    // Lemon evaluation library
+    implementation(project(":lemon"))
+    
     // Camera and Image Processing
     implementation("androidx.activity:activity-compose:1.9.1")
     implementation("io.coil-kt:coil-compose:2.7.0")
